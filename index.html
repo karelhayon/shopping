@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>רשימת הקניות של הבית</title>
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef5ef;--card:#fff;--ink:#14332a;--muted:#5d756c;--line:#cfe0d5;--go:#14795a;--onGo:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1d18;--card:#182b24;--ink:#e6f2eb;--muted:#99b3a8;--line:#2c453b;--go:#4fc79c;--onGo:#0f1d18;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1d18;--card:#182b24;--ink:#e6f2eb;--muted:#99b3a8;--line:#2c453b;--go:#4fc79c;--onGo:#0f1d18;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Rubik,system-ui,sans-serif;font-size:17px}
+main{max-width:520px;margin:auto;padding:16px}
+h1{font-size:1.6rem;margin:8px 0 16px}
+h2{font-size:1rem;color:var(--muted);margin:24px 0 8px}
+form{display:flex;gap:8px}
+input,button{font:inherit;color:var(--ink);border:1px solid var(--line);background:var(--card);border-radius:10px;padding:12px}
+#name{flex:1;min-width:0}
+#qty{width:64px}
+.add{background:var(--go);color:var(--onGo);border-color:var(--go);font-weight:700}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;align-items:center;gap:12px;background:var(--card);border-bottom:1px solid var(--line);padding:6px 12px}
+li label{display:flex;align-items:center;gap:12px;flex:1;min-width:0;padding:8px 0;overflow-wrap:anywhere}
+input[type=checkbox]{width:24px;height:24px;accent-color:var(--go);flex:none}
+.done span{text-decoration:line-through;color:var(--muted)}
+.x{border:0;background:none;color:var(--muted);padding:8px}
+.note{color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+<h1>🛒 מה חסר בבית?</h1>
+<p><label>השם שלי: <input id="me" form="f" placeholder="למשל: אבא" required maxlength="20"></label></p>
+<form id="f">
+<input id="name" placeholder="למשל: חלב" aria-label="מוצר" required maxlength="80" autocomplete="off">
+<input id="qty" placeholder="כמות" aria-label="כמות" maxlength="10">
+<button class="add" disabled>הוספה</button>
+</form>
+<p id="status" class="note" role="status">טוען את הרשימה…</p>
+<h2>לקנות</h2>
+<ul id="todo"></ul>
+<h2>כבר נקנה</h2>
+<ul id="done"></ul>
+<p><button id="clear" hidden>ניקוי הפריטים שנקנו</button></p>
+<h2>10 הקניות האחרונות</h2>
+<ul id="hist"></ul>
+<p><button id="wipe" hidden>ניקוי ההיסטוריה</button></p>
+</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
+import {getFirestore,doc,setDoc,updateDoc,deleteDoc,collection,query,orderBy,limit,onSnapshot,getDocs} from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
+const app=initializeApp({apiKey:"AIzaSyDCRkoFup7Mgy9Ec9vejZr0Qujg7G2JUl8",authDomain:"hayon-shopping.firebaseapp.com",projectId:"hayon-shopping",storageBucket:"hayon-shopping.firebasestorage.app",messagingSenderId:"770194906021",appId:"1:770194906021:web:a26f611991ce9c64b3664c"});
+const fs=getFirestore(app),home=location.hash.slice(1);
+const wrap=q=>({orderBy:(f,d)=>wrap(query(q,orderBy(f,d))),limit:n=>wrap(query(q,limit(n))),onSnapshot:(a,b)=>onSnapshot(q,a,b),get:()=>getDocs(q)});
+const makeDb=()=>({doc:p=>{const r=doc(fs,"homes/"+home+"/"+p);return{set:v=>setDoc(r,v),update:v=>updateDoc(r,v),delete:()=>deleteDoc(r)}},collection:n=>wrap(collection(fs,"homes/"+home+"/"+n))});
+(async()=>{
+const $=id=>document.getElementById(id);
+const say=t=>$("status").textContent=t;
+const timer=setTimeout(()=>say("הרשימה לא נטענה. נסו לפתוח מחדש."),10000);
+const db=/^[\w-]{16,}$/.test(home)?makeDb():null;
+if(!db){clearTimeout(timer);say("צריך לפתוח את הרשימה דרך הקישור המשפחתי המלא.");return}
+let bought=[],armed=false;
+try{$("me").value=localStorage.getItem("me")||""}catch(e){}
+$("me").oninput=()=>{try{localStorage.setItem("me",$("me").value.trim())}catch(e){}};
+const run=async p=>{try{await p;say("")}catch(e){say("השינוי לא נשמר. בדקו את החיבור ונסו שוב.")}};
+db.collection("items").onSnapshot(snap=>{
+  clearTimeout(timer);
+  const items=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.at-b.at);
+  bought=items.filter(i=>i.done);
+  $("todo").textContent="";$("done").textContent="";
+  for(const i of items){
+    const li=document.createElement("li"),l=document.createElement("label"),c=document.createElement("input"),s=document.createElement("span"),x=document.createElement("button");
+    if(i.done)li.className="done";
+    c.type="checkbox";c.checked=!!i.done;
+    c.onchange=()=>{const done=c.checked,h=db.doc("history/"+i.id);run(db.doc("items/"+i.id).update({done}).then(()=>done?h.set({name:i.name,qty:i.qty||"",at:Date.now()}):h.delete()))};
+    s.textContent=i.qty?i.name+" (× "+i.qty+")":i.name;
+    x.className="x";x.textContent="✕";x.setAttribute("aria-label","מחיקה: "+i.name);
+    x.onclick=()=>run(db.doc("items/"+i.id).delete());
+    const w=document.createElement("small"),day=t=>new Date(t).setHours(0,0,0,0),ago=Math.round((day(Date.now())-day(i.at))/864e5);
+    w.textContent=ago===0?"היום":ago===1?"אתמול":new Date(i.at).toLocaleDateString("he-IL",{day:"numeric",month:"numeric"});
+    if(i.by)w.textContent+=", הוסיף/ה: "+i.by;
+    w.style.cssText="display:block;color:var(--muted)";
+    s.append(w);
+    l.append(c,s);li.append(l,x);$(i.done?"done":"todo").append(li);
+  }
+  $("clear").hidden=!bought.length;
+  say(items.length?"":"הרשימה ריקה. הוסיפו את המוצר הראשון.");
+},()=>say("יש בעיה בטעינת הרשימה."));
+let past=[],sure=false;
+$("wipe").onclick=async()=>{
+  if(!sure){sure=true;$("wipe").textContent="ללחוץ שוב לאישור";setTimeout(()=>{sure=false;$("wipe").textContent="ניקוי ההיסטוריה"},3000);return}
+  sure=false;$("wipe").textContent="ניקוי ההיסטוריה";
+  const all=await db.collection("history").get();
+  for(const d of all.docs)await run(db.doc("history/"+d.id).delete());
+};
+db.collection("history").orderBy("at","desc").limit(10).onSnapshot(snap=>{
+  $("wipe").hidden=!snap.docs.length;
+  $("hist").textContent="";
+  for(const d of snap.docs){
+    const h=d.data(),li=document.createElement("li");
+    li.style.padding="12px";
+    li.textContent=h.name+(h.qty?" (× "+h.qty+")":"")+", "+new Date(h.at).toLocaleDateString("he-IL",{day:"numeric",month:"numeric"});
+    const x=document.createElement("button");
+    x.className="x";x.textContent="✕";x.style.marginInlineStart="auto";x.setAttribute("aria-label","מחיקה מההיסטוריה: "+h.name);
+    x.onclick=()=>run(db.doc("history/"+d.id).delete());
+    li.append(x);
+    $("hist").append(li);
+  }
+},()=>say("יש בעיה בטעינת ההיסטוריה."));
+document.querySelector(".add").disabled=false;
+$("f").onsubmit=e=>{
+  e.preventDefault();
+  const name=$("name").value.trim();if(!name)return;
+  const id=Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+  run(db.doc("items/"+id).set({name,qty:$("qty").value.trim(),done:false,by:$("me").value.trim(),at:Date.now()}));
+  $("name").value=$("qty").value="";$("name").focus();
+};
+$("clear").onclick=async()=>{
+  if(!armed){armed=true;$("clear").textContent="ללחוץ שוב לאישור";setTimeout(()=>{armed=false;$("clear").textContent="ניקוי הפריטים שנקנו"},3000);return}
+  armed=false;$("clear").textContent="ניקוי הפריטים שנקנו";
+  for(const i of bought)await run(db.doc("items/"+i.id).delete());
+};
+})();
+</script>
+</body>
+</html>
